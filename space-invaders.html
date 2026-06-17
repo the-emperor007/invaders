@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPACE INVADERS</title>
+<style>
+  :root {
+    --green: #2bff5b;
+    --bg: #000;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #000;
+    color: var(--green);
+    font-family: "Courier New", Courier, monospace;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 12px;
+  }
+  h1 {
+    font-size: 18px;
+    letter-spacing: 6px;
+    font-weight: bold;
+    text-shadow: 0 0 8px var(--green);
+  }
+  #wrap {
+    position: relative;
+    line-height: 0;
+  }
+  canvas {
+    background: #000;
+    border: 3px solid #1a8f33;
+    box-shadow: 0 0 24px rgba(43,255,91,0.35), inset 0 0 40px rgba(43,255,91,0.06);
+    image-rendering: pixelated;
+    max-width: 96vw;
+    max-height: 78vh;
+    width: auto;
+    height: auto;
+    touch-action: none;
+  }
+  /* Scanline-Overlay */
+  #scan {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0,0,0,0) 0px,
+      rgba(0,0,0,0) 2px,
+      rgba(0,0,0,0.28) 3px,
+      rgba(0,0,0,0.28) 4px
+    );
+    mix-blend-mode: multiply;
+  }
+  #hint {
+    font-size: 12px;
+    color: #5fa873;
+    letter-spacing: 1px;
+    text-align: center;
+  }
+  #hint b { color: var(--green); }
+</style>
+</head>
+<body>
+  <h1>SPACE&nbsp;&nbsp;INVADERS</h1>
+  <div id="wrap">
+    <canvas id="game" width="480" height="600"></canvas>
+    <div id="scan"></div>
+  </div>
+  <div id="hint">
+    <b>◄ ►</b>/<b>A D</b> bewegen &nbsp;·&nbsp; <b>Leertaste</b> schießen &nbsp;·&nbsp; <b>Enter</b> Start/Neustart &nbsp;·&nbsp; <b>M</b> Sound
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;   // 480
+  const H = canvas.height;  // 600
+
+  ctx.imageSmoothingEnabled = false;
+
+  // ---------- Pixel-Sprites (Bitmaps) ----------
+  // Jede Zeile = String, '1' = Pixel, '0'/' ' = leer
+  const SP = 3; // Pixelgröße der Sprites
+
+  function bmp(rows) {
+    return rows.map(r => r.split("").map(c => (c === "1" ? 1 : 0)));
+  }
+
+  // Alien Typ A (oberste Reihe) – 2 Frames
+  const alienA = [
+    bmp([
+      "00100000100",
+      "00010001000",
+      "00111111100",
+      "01101110110",
+      "11111111111",
+      "10111111101",
+      "10100000101",
+      "00011011000",
+    ]),
+    bmp([
+      "00100000100",
+      "10010001001",
+      "10111111101",
+      "11101110111",
+      "11111111111",
+      "00111111100",
+      "00100000100",
+      "01000000010",
+    ]),
+  ];
+  // Alien Typ B (mittlere Reihen)
+  const alienB = [
+    bmp([
+      "00011000",
+      "00111100",
+      "01111110",
+      "11011011",
+      "11111111",
+      "00100100",
+      "01011010",
+      "10100101",
+    ]),
+    bmp([
+      "00011000",
+      "00111100",
+      "01111110",
+      "11011011",
+      "11111111",
+      "01011010",
+      "10000001",
+      "01000010",
+    ]),
+  ];
+  // Alien Typ C (untere Reihen)
+  const alienC = [
+    bmp([
+      "0011110000",
+      "0111111100",
+      "1111111110",
+      "1110011100",
+      "1111111110",
+      "0001110000",
+      "0011011000",
+      "1100000110",
+    ]),
+    bmp([
+      "0011110000",
+      "0111111100",
+      "1111111110",
+      "1110011100",
+      "1111111110",
+      "0011011000",
+      "0110001100",
+      "0011000110",
+    ]),
+  ];
+
+  // Spielerkanone
+  const player = bmp([
+    "000010000",
+    "000111000",
+    "000111000",
+    "011111110",
+    "111111111",
+    "111111111",
+    "111111111",
+  ]);
+
+  // Explosion
+  const boom = bmp([
+    "10001000100",
+    "01000101000",
+    "00100010000",
+    "10010101001",
+    "00001110000",
+    "11011011011",
+    "00001110000",
+    "10010101001",
+    "00100010000",
+    "01000101000",
+  ]);
+
+  // Alien-Schuss (zickzack)
+  const eshot = bmp([
+    "010",
+    "001",
+    "010",
+    "100",
+    "010",
+  ]);
+
+  // Typen-Definition: Bitmaps, Farbe, Punkte
+  const ALIEN_TYPES = {
+    A: { frames: alienA, color: "#ff4d4d", points: 30 }, // rot
+    B: { frames: alienB, color: "#ffe14d", points: 20 }, // gelb
+    C: { frames: alienC, color: "#4dff7a", points: 10 }, // grün
+  };
+  // Reihenzuordnung (oben -> unten)
+  const ROW_TYPES = ["A", "B", "B", "C", "C"];
+
+  function spriteW(b) { return b[0].length * SP; }
+  function spriteH(b) { return b.length * SP; }
+
+  function drawSprite(b, x, y, color, scale) {
+    scale = scale || SP;
+    ctx.fillStyle = color;
+    for (let r = 0; r < b.length; r++) {
+      const row = b[r];
+      for (let c = 0; c < row.length; c++) {
+        if (row[c]) ctx.fillRect(Math.floor(x + c * scale), Math.floor(y + r * scale), scale, scale);
+      }
+    }
+  }
+
+  // ---------- Sound (Web Audio API) ----------
+  const Sound = {
+    ctx: null,
+    muted: false,
+    init() {
+      if (this.ctx) return;
+      try {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      } catch (e) { this.ctx = null; }
+    },
+    resume() {
+      if (this.ctx && this.ctx.state === "suspended") this.ctx.resume();
+    },
+    tone(freq, dur, type, vol, slideTo) {
+      if (!this.ctx || this.muted) return;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type || "square";
+      osc.frequency.setValueAtTime(freq, t);
+      if (slideTo) osc.frequency.linearRampToValueAtTime(slideTo, t + dur);
+      gain.gain.setValueAtTime(vol || 0.15, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur);
+    },
+    shoot() { this.tone(880, 0.12, "square", 0.12, 220); },
+    hit()   { this.tone(160, 0.18, "sawtooth", 0.18, 40); },
+    death() { this.tone(120, 0.5, "sawtooth", 0.25, 30); },
+    march(step) {
+      const notes = [110, 98, 87, 82];
+      this.tone(notes[step % notes.length], 0.1, "square", 0.10);
+    },
+    ufo()   { this.tone(440, 0.3, "triangle", 0.12, 660); },
+  };
+
+  // ---------- Spielzustand ----------
+  const STATE = { START: 0, PLAY: 1, OVER: 2 };
+  let state = STATE.START;
+
+  const keys = {};
+  let blinkTimer = 0;
+
+  const game = {
+    score: 0,
+    hi: loadHi(),
+    lives: 3,
+    wave: 1,
+  };
+
+  function loadHi() {
+    try { return parseInt(localStorage.getItem("invaders_hi") || "0", 10) || 0; }
+    catch (e) { return 0; }
+  }
+  function saveHi() {
+    try { localStorage.setItem("invaders_hi", String(game.hi)); } catch (e) {}
+  }
+
+  // Spieler
+  const ship = {
+    w: spriteW(player),
+    h: spriteH(player),
+    x: 0,
+    y: 0,
+    speed: 240, // px/s
+    cooldown: 0,
+    dead: 0, // >0 = Explosions-Timer
+  };
+
+  let bullet = null;       // Spielerschuss (max 1)
+  const eshots = [];       // Alien-Schüsse
+  const booms = [];        // Explosions-Effekte
+
+  // Alien-Formation
+  const grid = {
+    cols: 11,
+    rows: 5,
+    cellW: 36,
+    cellH: 30,
+    aliens: [],     // {alive, type, row, col}
+    x: 0,           // linke obere Ecke der Formation
+    y: 0,
+    dir: 1,
+    stepDown: 18,
+    moveTimer: 0,
+    moveInterval: 0.6, // s zwischen Bewegungsschritten
+    frame: 0,
+    fireTimer: 0,
+  };
+
+  function aliveCount() {
+    let n = 0;
+    for (const a of grid.aliens) if (a.alive) n++;
+    return n;
+  }
+
+  function setupWave() {
+    grid.aliens = [];
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        grid.aliens.push({ alive: true, type: ROW_TYPES[r], row: r, col: c });
+      }
+    }
+    grid.dir = 1;
+    grid.x = 40;
+    grid.y = 70 + Math.min((game.wave - 1) * 14, 90); // jede Welle startet tiefer (gedeckelt)
+    grid.frame = 0;
+    grid.moveTimer = 0;
+    grid.fireTimer = 0;
+    // Starttempo steigt mit der Welle
+    grid.baseInterval = Math.max(0.18, 0.62 - (game.wave - 1) * 0.06);
+    grid.moveInterval = grid.baseInterval;
+    bullet = null;
+    eshots.length = 0;
+  }
+
+  function resetGame() {
+    game.score = 0;
+    game.lives = 3;
+    game.wave = 1;
+    ship.x = (W - ship.w) / 2;
+    ship.y = H - ship.h - 24;
+    ship.dead = 0;
+    booms.length = 0;
+    setupWave();
+  }
+
+  // Position eines Aliens im Canvas
+  function alienPos(a) {
+    const tdef = ALIEN_TYPES[a.type];
+    const bw = spriteW(tdef.frames[0]);
+    const bh = spriteH(tdef.frames[0]);
+    const cx = grid.x + a.col * grid.cellW + (grid.cellW - bw) / 2;
+    const cy = grid.y + a.row * grid.cellH + (grid.cellH - bh) / 2;
+    return { x: cx, y: cy, w: bw, h: bh };
+  }
+
+  // ---------- Eingabe ----------
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if ([" ", "arrowleft", "arrowright", "arrowup", "arrowdown"].includes(k)) e.preventDefault();
+
+    Sound.init();
+    Sound.resume();
+
+    if (k === "m") {
+      Sound.muted = !Sound.muted;
+      return;
+    }
+
+    if (state === STATE.START) {
+      if (k === "enter" || k === " ") { resetGame(); state = STATE.PLAY; }
+      return;
+    }
+    if (state === STATE.OVER) {
+      if (k === "enter") { resetGame(); state = STATE.PLAY; }
+      return;
+    }
+
+    // im Spiel
+    if (k === " ") tryShoot();
+    keys[k] = true;
+  });
+
+  window.addEventListener("keyup", (e) => {
+    keys[e.key.toLowerCase()] = false;
+  });
+
+  function tryShoot() {
+    if (state !== STATE.PLAY || ship.dead > 0) return;
+    if (bullet) return; // nur 1 Schuss gleichzeitig
+    bullet = { x: ship.x + ship.w / 2 - 1, y: ship.y - 8, w: 3, h: 12, speed: 460 };
+    Sound.shoot();
+  }
+
+  // ---------- Update ----------
+  let last = performance.now();
+
+  function update(dt) {
+    blinkTimer += dt;
+    if (state !== STATE.PLAY) return;
+
+    // Spieler-Explosion läuft -> kurze Pause
+    if (ship.dead > 0) {
+      ship.dead -= dt;
+      updateBooms(dt);
+      updateEshots(dt); // Schüsse fliegen weiter
+      if (ship.dead <= 0) {
+        if (game.lives <= 0) {
+          endGame();
+        } else {
+          ship.x = (W - ship.w) / 2;
+          ship.dead = 0;
+        }
+      }
+      return;
+    }
+
+    // Bewegung Spieler
+    let dx = 0;
+    if (keys["arrowleft"] || keys["a"]) dx -= 1;
+    if (keys["arrowright"] || keys["d"]) dx += 1;
+    ship.x += dx * ship.speed * dt;
+    ship.x = Math.max(8, Math.min(W - ship.w - 8, ship.x));
+
+    // Spielerschuss
+    if (bullet) {
+      bullet.y -= bullet.speed * dt;
+      if (bullet.y + bullet.h < 0) bullet = null;
+    }
+
+    updateAliens(dt);
+    updateEshots(dt);
+    updateBooms(dt);
+    checkCollisions();
+  }
+
+  function updateAliens(dt) {
+    const alive = aliveCount();
+    if (alive === 0) {
+      // Welle geschafft
+      game.wave++;
+      setupWave();
+      return;
+    }
+
+    // Tempo: schneller je weniger Aliens
+    const total = grid.cols * grid.rows;
+    const factor = 0.25 + 0.75 * (alive / total); // 1 -> 0.25
+    grid.moveInterval = grid.baseInterval * factor;
+
+    grid.moveTimer += dt;
+    if (grid.moveTimer >= grid.moveInterval) {
+      grid.moveTimer = 0;
+      grid.frame ^= 1;
+      Sound.march(grid.frame + (alive % 2) * 2);
+
+      // Randprüfung anhand lebender Aliens
+      let minX = Infinity, maxX = -Infinity;
+      for (const a of grid.aliens) {
+        if (!a.alive) continue;
+        const p = alienPos(a);
+        if (p.x < minX) minX = p.x;
+        if (p.x + p.w > maxX) maxX = p.x + p.w;
+      }
+      const stepX = 12;
+      if ((grid.dir > 0 && maxX + stepX > W - 12) || (grid.dir < 0 && minX - stepX < 12)) {
+        grid.dir *= -1;
+        grid.y += grid.stepDown;
+      } else {
+        grid.x += grid.dir * stepX;
+      }
+
+      // Unten angekommen? -> Game Over
+      for (const a of grid.aliens) {
+        if (!a.alive) continue;
+        const p = alienPos(a);
+        if (p.y + p.h >= ship.y) { endGame(); return; }
+      }
+    }
+
+    // Alien feuert
+    grid.fireTimer -= dt;
+    if (grid.fireTimer <= 0) {
+      fireFromAlien();
+      // Feuerrate steigt mit der Welle
+      grid.fireTimer = Math.max(0.35, 1.4 - game.wave * 0.12) * (0.5 + Math.random());
+    }
+  }
+
+  function fireFromAlien() {
+    // untersten Alien je Spalte sammeln
+    const bottoms = {};
+    for (const a of grid.aliens) {
+      if (!a.alive) continue;
+      if (!bottoms[a.col] || a.row > bottoms[a.col].row) bottoms[a.col] = a;
+    }
+    const list = Object.values(bottoms);
+    if (!list.length) return;
+    const shooter = list[Math.floor(Math.random() * list.length)];
+    const p = alienPos(shooter);
+    eshots.push({ x: p.x + p.w / 2 - 1, y: p.y + p.h, w: 3, h: 15, speed: 200 + game.wave * 12, t: 0 });
+  }
+
+  function updateEshots(dt) {
+    for (let i = eshots.length - 1; i >= 0; i--) {
+      const s = eshots[i];
+      s.t += dt;
+      s.y += s.speed * dt;
+      if (s.y > H) eshots.splice(i, 1);
+    }
+  }
+
+  function updateBooms(dt) {
+    for (let i = booms.length - 1; i >= 0; i--) {
+      booms[i].t -= dt;
+      if (booms[i].t <= 0) booms.splice(i, 1);
+    }
+  }
+
+  function rectsOverlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function checkCollisions() {
+    // Spielerschuss vs Aliens
+    if (bullet) {
+      for (const a of grid.aliens) {
+        if (!a.alive) continue;
+        const p = alienPos(a);
+        if (rectsOverlap(bullet, p)) {
+          a.alive = false;
+          const pts = ALIEN_TYPES[a.type].points;
+          game.score += pts;
+          if (game.score > game.hi) { game.hi = game.score; saveHi(); }
+          booms.push({ x: p.x - 4, y: p.y - 2, t: 0.25 });
+          bullet = null;
+          Sound.hit();
+          break;
+        }
+      }
+    }
+
+    // Alien-Schüsse vs Spieler
+    if (ship.dead <= 0) {
+      const sbox = { x: ship.x, y: ship.y, w: ship.w, h: ship.h };
+      for (let i = eshots.length - 1; i >= 0; i--) {
+        if (rectsOverlap(eshots[i], sbox)) {
+          eshots.splice(i, 1);
+          hitPlayer();
+          break;
+        }
+      }
+    }
+  }
+
+  function hitPlayer() {
+    game.lives--;
+    ship.dead = 1.1;
+    booms.push({ x: ship.x - 4, y: ship.y - 2, t: 0.6 });
+    Sound.death();
+  }
+
+  function endGame() {
+    state = STATE.OVER;
+    if (game.score > game.hi) { game.hi = game.score; saveHi(); }
+  }
+
+  // ---------- Render ----------
+  function render() {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+
+    drawStars();
+
+    if (state === STATE.START) {
+      drawHUD();
+      drawCenter([
+        { t: "SPACE INVADERS", c: "#2bff5b", size: 30, gap: 46 },
+        { t: "", size: 10, gap: 10 },
+        { t: "◄ ►  oder  A / D : bewegen", c: "#9fe8b0", size: 15, gap: 26 },
+        { t: "LEERTASTE : schießen", c: "#9fe8b0", size: 15, gap: 26 },
+        { t: "M : Sound an/aus", c: "#9fe8b0", size: 15, gap: 40 },
+        { t: blink() ? "ENTER ZUM STARTEN" : " ", c: "#ffe14d", size: 18, gap: 20 },
+      ]);
+      // ein paar Demo-Aliens als Deko
+      drawSprite(alienA[0], W / 2 - 120, 150, "#ff4d4d");
+      drawSprite(alienB[0], W / 2 - 12, 150, "#ffe14d");
+      drawSprite(alienC[0], W / 2 + 96, 150, "#4dff7a");
+      return;
+    }
+
+    // Aliens
+    for (const a of grid.aliens) {
+      if (!a.alive) continue;
+      const tdef = ALIEN_TYPES[a.type];
+      const p = alienPos(a);
+      drawSprite(tdef.frames[grid.frame], p.x, p.y, tdef.color);
+    }
+
+    // Spieler
+    if (ship.dead <= 0) {
+      drawSprite(player, ship.x, ship.y, "#dfe9ff");
+    }
+
+    // Spielerschuss
+    if (bullet) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(bullet.x, bullet.y, bullet.w, bullet.h);
+    }
+
+    // Alien-Schüsse
+    ctx.fillStyle = "#ff7b7b";
+    for (const s of eshots) {
+      const frame = Math.floor(s.t * 16) % 2 === 0 ? 0 : 1;
+      // einfacher zickzack über eshot-bitmap, vertikal versetzt
+      drawSprite(eshot, s.x - SP, s.y, "#ff7b7b", SP);
+    }
+
+    // Explosionen
+    for (const b of booms) {
+      drawSprite(boom, b.x, b.y, "#ffd24d");
+    }
+
+    drawHUD();
+
+    if (state === STATE.OVER) {
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(0, 0, W, H);
+      drawCenter([
+        { t: "GAME OVER", c: "#ff4d4d", size: 34, gap: 50 },
+        { t: "PUNKTE: " + game.score, c: "#2bff5b", size: 18, gap: 28 },
+        { t: "HIGHSCORE: " + game.hi, c: "#ffe14d", size: 16, gap: 44 },
+        { t: blink() ? "ENTER FÜR NEUSTART" : " ", c: "#9fe8b0", size: 16, gap: 20 },
+      ]);
+    }
+  }
+
+  // Sternenhintergrund (statisch generiert)
+  const stars = [];
+  for (let i = 0; i < 60; i++) {
+    stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() < 0.2 ? 2 : 1 });
+  }
+  function drawStars() {
+    ctx.fillStyle = "rgba(120,160,140,0.5)";
+    for (const s of stars) ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+
+  function blink() { return Math.floor(blinkTimer * 2) % 2 === 0; }
+
+  function drawHUD() {
+    ctx.textBaseline = "top";
+    ctx.font = "bold 16px 'Courier New', monospace";
+    ctx.fillStyle = "#2bff5b";
+    ctx.textAlign = "left";
+    ctx.fillText("PUNKTE " + String(game.score).padStart(5, "0"), 12, 10);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffe14d";
+    ctx.fillText("HI " + String(game.hi).padStart(5, "0"), W / 2, 10);
+
+    // Leben rechts als kleine Schiffe
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#9fe8b0";
+    ctx.fillText("WELLE " + game.wave, W - 12, 10);
+    for (let i = 0; i < game.lives; i++) {
+      drawSprite(player, W - 30 - i * 30, 30, "#dfe9ff", 2);
+    }
+    // Mute-Indikator
+    if (Sound.muted) {
+      ctx.fillStyle = "#ff7b7b";
+      ctx.textAlign = "left";
+      ctx.font = "bold 12px 'Courier New', monospace";
+      ctx.fillText("SOUND AUS", 12, 32);
+    }
+  }
+
+  function drawCenter(lines) {
+    let y = 200;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const l of lines) {
+      if (l.t && l.t.trim() !== "") {
+        ctx.font = "bold " + l.size + "px 'Courier New', monospace";
+        ctx.fillStyle = l.c || "#2bff5b";
+        ctx.shadowColor = l.c || "#2bff5b";
+        ctx.shadowBlur = 8;
+        ctx.fillText(l.t, W / 2, y);
+        ctx.shadowBlur = 0;
+      }
+      y += l.gap || 26;
+    }
+  }
+
+  // ---------- Loop ----------
+  function frame(now) {
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.05) dt = 0.05; // Clamp gegen Tab-Sprünge
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  ship.x = (W - ship.w) / 2;
+  ship.y = H - ship.h - 24;
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
